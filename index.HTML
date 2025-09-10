@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bullet Hell — 코너 발사 탄막피하기</title>
+  <style>
+    html,body{height:100%;margin:0;background:#0b1020;display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto}
+    #game{background:linear-gradient(#071428,#081026);box-shadow:0 12px 40px rgba(0,0,0,.6);}
+    .hud{width:820px;color:#cfe8ff;margin-top:10px;text-align:center}
+    button{padding:.4rem .8rem;border-radius:6px;border:0;background:#1f6fff;color:white;margin-top:8px}
+    .overlay{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#071427cc;color:#fff;padding:18px;border-radius:12px}
+  </style>
+</head>
+<body>
+  <div>
+    <canvas id="game" width="800" height="600"></canvas>
+    <div class="hud">
+      조작: A/D 또는 ←/→ 이동 · W/↑ 위로 · S/↓ 아래로 · 스페이스(대시)<br>
+      목적: 코너(왼쪽 위/오른쪽 위)에서 나오는 다양한 패턴을 피해 오래 버티고 점수를 올리세요.<br>
+      <button onclick="restart()">재시작</button>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+let lastTime = 0;
+
+const player = { x: W/2, y: H - 70, w: 34, h: 34, vx:0, vy:0, speed: 260, alive:true };
+const PLAYER_SHRINK = 1.0;   // 플레이어 히트박스는 원래 크기
+const BULLET_SHRINK = 0.65;  // 탄막 히트박스는 더 작게
+
+const keys = {};
+window.addEventListener('keydown', e => keys[e.code]=true);
+window.addEventListener('keyup', e => keys[e.code]=false);
+
+const bullets = [];
+function spawnBullet(x,y,angle,speed,life,rad=12,color='#ffec6b'){ // 기본 탄막 크기를 키움
+  bullets.push({x,y,angle,speed,life,rad,color,age:0});
+}
+
+let difficulty = 1;
+let spawnTimer = 0;
+let spawnInterval = 1.2;
+let elapsed = 0;
+let score = 0;
+
+function rnd(a,b){ return a + Math.random()*(b-a); }
+
+// 코너 좌표 반환 함수
+function getCornerCoords(corner){
+  switch(corner){
+    case 'topleft': return {x:20, y:20};
+    case 'topright': return {x:W-20, y:20};
+    case 'bottomleft': return {x:20, y:H-20};
+    case 'bottomright': return {x:W-20, y:H-20};
+  }
+}
+
+function spawnPattern(corner){
+  const {x:cx, y:cy} = getCornerCoords(corner);
+  const dirX = (corner.includes('right')? -1 : 1);
+  const dirY = (corner.includes('bottom')? -1 : 1);
+  const t = Math.random();
+  if(t < 0.25){
+    const count = 18 + Math.floor(difficulty*2);
+    for(let i=0;i<count;i++){
+      const a = Math.atan2(dirY, dirX) + (i-(count-1)/2)*0.035;
+      spawnBullet(cx,cy,a, rnd(120,240), 8, 14);
+    }
+  } else if(t < 0.5){
+    const count = 30;
+    for(let i=0;i<count;i++){
+      const a = Math.atan2(dirY, dirX) + Math.sin(i*0.4)*0.12;
+      const s = 110 + i*2 + difficulty*6;
+      spawnBullet(cx, cy, a, s, 10, 14);
+    }
+  } else if(t < 0.75){
+    const bursts = 3 + Math.floor(difficulty*0.6);
+    for(let b=0;b<bursts;b++){
+      const count = 28;
+      for(let i=0;i<count;i++){
+        const a = Math.atan2(dirY, dirX) + i*(Math.PI*2/count);
+        spawnBullet(cx, cy, a, rnd(60,180)*(1+difficulty*0.05), 12, 12, '#ff7b7b');
+      }
+    }
+  } else {
+    const groups = 5;
+    for(let g=0;g<groups;g++){
+      const count = 10 + Math.floor(difficulty*1.5);
+      for(let i=0;i<count;i++){
+        const a = Math.atan2(dirY, dirX) + (i-(count-1)/2)*0.03 + (g-2)*0.06;
+        spawnBullet(cx, cy, a, rnd(90,260), 9, 14, '#86f2ff');
+      }
+    }
+  }
+}
+
+function update(dt){
+  if(!player.alive) return;
+  elapsed += dt;
+  score += dt * 10;
+
+  difficulty = 1 + Math.floor(elapsed/12);
+  spawnInterval = Math.max(0.25, 1.2 - difficulty*0.08);
+
+  spawnTimer -= dt;
+  if(spawnTimer <= 0){
+    const corners = ['topleft','topright','bottomleft','bottomright'];
+    const corner = corners[Math.floor(Math.random()*corners.length)];
+    spawnPattern(corner);
+    if(Math.random() < Math.min(0.4, difficulty*0.06)){
+      const other = corners[Math.floor(Math.random()*corners.length)];
+      spawnPattern(other);
+    }
+    spawnTimer = spawnInterval * (0.8 + Math.random()*0.6);
+  }
+
+  // 총알 속도 증가
+  for(let i=bullets.length-1;i>=0;i--){
+    const b = bullets[i];
+    b.age += dt;
+    const vx = Math.cos(b.angle);
+    const vy = Math.sin(b.angle);
+    b.speed *= (1 + 0.02 * dt); // 시간이 지날수록 점점 속도 증가
+    b.x += vx * b.speed * dt;
+    b.y += vy * b.speed * dt;
+    b.life -= dt;
+    if(b.life <= 0 || b.x < -50 || b.x > W+50 || b.y > H+60) bullets.splice(i,1);
+  }
+
+  let mvX = 0, mvY = 0;
+  if(keys['ArrowLeft'] || keys['KeyA']) mvX -= 1;
+  if(keys['ArrowRight'] || keys['KeyD']) mvX += 1;
+  if(keys['ArrowUp'] || keys['KeyW']) mvY -= 1;
+  if(keys['ArrowDown'] || keys['KeyS']) mvY += 1;
+  player.vx = mvX * player.speed;
+  player.vy = mvY * player.speed;
+  player.x += player.vx * dt;
+  player.y += player.vy * dt;
+  player.x = Math.max(20, Math.min(W-20, player.x));
+  player.y = Math.max(20, Math.min(H-20, player.y));
+
+  const ph = { x: player.x - player.w/2 + player.w*(1-PLAYER_SHRINK)/2, y: player.y - player.h/2 + player.h*(1-PLAYER_SHRINK)/2, w: player.w*PLAYER_SHRINK, h: player.h*PLAYER_SHRINK };
+  for(const b of bullets){
+    const bx = b.x - b.rad/2 + b.rad*(1-BULLET_SHRINK)/2;
+    const by = b.y - b.rad/2 + b.rad*(1-BULLET_SHRINK)/2;
+    const bw = b.rad * BULLET_SHRINK;
+    const bh = b.rad * BULLET_SHRINK;
+    if(rectIntersect(ph, {x:bx,y:by,w:bw,h:bh})){
+      player.alive = false;
+      setTimeout(()=>onDeath(), 80);
+      break;
+    }
+  }
+}
+
+function rectIntersect(a,b){
+  return !(a.x + a.w < b.x || a.x > b.x + b.w || a.y + a.h < b.y || a.y > b.y + b.h);
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle = '#061124'; ctx.fillRect(0,0,W,H);
+
+  for(const b of bullets){
+    ctx.beginPath();
+    ctx.fillStyle = b.color || '#ffd';
+    ctx.arc(b.x, b.y, b.rad, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.fillStyle = '#90ff90';
+  ctx.beginPath(); ctx.arc(0,0, player.w/2, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#0a0'; ctx.fillRect(-6, -4, 12, 8);
+  ctx.restore();
+
+  ctx.fillStyle='rgba(0,0,0,0.4)'; ctx.fillRect(10,10,220,56);
+  ctx.fillStyle='#fff'; ctx.font='18px sans-serif'; ctx.fillText('Score: ' + Math.floor(score), 20, 34);
+  ctx.fillStyle='#bfe'; ctx.font='13px sans-serif'; ctx.fillText('Time: ' + Math.floor(elapsed) + 's  Difficulty: ' + difficulty, 20, 52);
+
+  if(!player.alive){
+    ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='#fff'; ctx.font='28px sans-serif'; ctx.fillText('You Died', W/2-60, H/2-40);
+    ctx.font='18px sans-serif'; ctx.fillText('Press Enter to submit score', W/2-120, H/2);
+    ctx.font='16px sans-serif'; ctx.fillText('Press R or click 재시작 버튼 to Restart', W/2-150, H/2+40);
+  }
+}
+
+function onDeath(){
+  const name = prompt('게임 오버! 이름을 입력하세요 (랭킹에 저장됩니다):','player');
+  if(name !== null){
+    saveScore(name, Math.floor(score));
+  }
+  showLeaderboard();
+}
+
+const LB_KEY = 'bullet_hell_leaderboard_v1';
+function loadLeaderboard(){
+  try{ const s = localStorage.getItem(LB_KEY); return s? JSON.parse(s): []; } catch(e){ return []; }
+}
+function saveLeaderboard(lb){ localStorage.setItem(LB_KEY, JSON.stringify(lb)); }
+function saveScore(name, sc){
+  const lb = loadLeaderboard();
+  lb.push({name: name.slice(0,12), score: sc, date: new Date().toISOString()});
+  lb.sort((a,b)=>b.score - a.score);
+  saveLeaderboard(lb.slice(0,50));
+}
+
+function showLeaderboard(){
+  const lb = loadLeaderboard();
+  let html = '랭킹:\n\n';
+  for(let i=0;i<Math.min(10, lb.length); i++){
+    const entry = lb[i];
+    html += `${i+1}. ${entry.name} - ${entry.score}\n`;
+  }
+  alert(html || '랭킹 없음');
+  if(confirm('다시 하시겠습니까?')) restart();
+}
+
+function restart(){
+  bullets.length = 0;
+  difficulty = 1;
+  spawnTimer = 0;
+  spawnInterval = 1.2;
+  elapsed = 0;
+  score = 0;
+  player.x = W/2;
+  player.y = H-70;
+  player.alive = true;
+}
+
+function loop(ts){
+  if(!lastTime) lastTime = ts; const dt = Math.min(0.05, (ts-lastTime)/1000); lastTime = ts;
+  if(player.alive) update(dt);
+  draw(); requestAnimationFrame(loop);
+}
+
+window.addEventListener('keydown', e => {
+  if(!player.alive && e.code === 'Enter') onDeath();
+  if(!player.alive && e.code === 'KeyR') restart();
+});
+
+restart();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
